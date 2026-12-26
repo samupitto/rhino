@@ -4,8 +4,12 @@
 
 package org.mozilla.javascript.engine;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import javax.script.Bindings;
+import org.mozilla.javascript.CompoundOperationMap;
 import org.mozilla.javascript.Context;
+import org.mozilla.javascript.ScriptRuntime;
 import org.mozilla.javascript.Scriptable;
 import org.mozilla.javascript.ScriptableObject;
 import org.mozilla.javascript.VarScope;
@@ -47,7 +51,13 @@ public class BindingsObject extends ScriptableObject {
 
     @Override
     public boolean delete(String name) {
-        return null != bindings.remove(name);
+        if (!super.delete(name)) {
+            return false;
+        }
+        if (!name.isEmpty()) {
+            bindings.remove(name);
+        }
+        return true;
     }
 
     @Override
@@ -56,7 +66,45 @@ public class BindingsObject extends ScriptableObject {
     }
 
     @Override
-    public Object[] getIds() {
-        return bindings.keySet().toArray();
+    protected Object[] getIds(
+            CompoundOperationMap<Scriptable> map, boolean getNonEnumerable, boolean getSymbols) {
+        if (map.isEmpty()) {
+            return bindings.keySet().toArray();
+        }
+        var ids = new ArrayList<>(Arrays.asList(super.getIds(map, getNonEnumerable, getSymbols)));
+        for (String name : bindings.keySet()) {
+            // A slot already accounts for this name, including when filtered out as non-enumerable.
+            var key = ScriptRuntime.toStringIdOrIndex(name);
+            var slot =
+                    key.getStringId() == null
+                            ? map.query(null, key.getIndex())
+                            : map.query(key.getStringId(), 0);
+            if (slot == null) {
+                ids.add(name);
+            }
+        }
+        return ids.toArray();
+    }
+
+    @Override
+    protected DescriptorInfo getOwnPropertyDescriptor(Context cx, Object id) {
+        var desc = super.getOwnPropertyDescriptor(cx, id);
+        if (!(id instanceof String name)
+                || name.isEmpty()
+                || (desc != null
+                        && (desc.isAccessorDescriptor()
+                                || ScriptRuntime.toStringIdOrIndex(name).getStringId() == null))) {
+            return desc;
+        }
+        Object value = get(name, this);
+        if (value == NOT_FOUND) {
+            return desc;
+        }
+        if (desc == null) {
+            return buildDataDescriptor(value, EMPTY);
+        }
+        // A global var stores its attributes in a slot but its value in the bindings.
+        desc.value = value;
+        return desc;
     }
 }

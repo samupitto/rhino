@@ -1,5 +1,6 @@
 package org.mozilla.javascript.tests.scriptengine;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -110,6 +111,92 @@ public class ScriptEngineTest {
         engineBindings.remove("string");
         // This will throw because string is undefined
         assertThrows(ScriptException.class, () -> engine.eval("let failing = string + '123';"));
+    }
+
+    @Test
+    public void bindingOwnProperties() throws ScriptException {
+        engine.put("foo", 1);
+        assertAll(
+                () -> assertEquals("[\"foo\"]", engine.eval("JSON.stringify(Object.keys(this))")),
+                () ->
+                        assertEquals(
+                                "[\"foo\"]",
+                                engine.eval("JSON.stringify(Object.getOwnPropertyNames(this))")),
+                () ->
+                        assertEquals(
+                                "[\"foo\"]", engine.eval("JSON.stringify(Reflect.ownKeys(this))")),
+                () -> assertEquals(true, engine.eval("Object.hasOwn(this, 'foo')")),
+                () ->
+                        assertEquals(
+                                1L,
+                                engine.eval("Object.getOwnPropertyDescriptor(this, 'foo').value")),
+                () ->
+                        assertEquals(
+                                "{\"foo\":1}",
+                                engine.eval("JSON.stringify(Object.assign({}, this))")));
+    }
+
+    @Test
+    public void bindingVarDescriptor() throws ScriptException {
+        String read =
+                "this.bar + ' / ' + (Object.getOwnPropertyDescriptor(this, 'bar') || {value: 'missing'}).value";
+        Object sameEval = engine.eval("var bar = 3; " + read);
+        Object nextEval = engine.eval(read);
+        assertAll(
+                () -> assertEquals("3 / 3", sameEval),
+                () -> assertEquals("3 / 3", nextEval),
+                () ->
+                        assertEquals(
+                                true,
+                                engine.eval(
+                                        "var undef; Object.getOwnPropertyDescriptor(this, 'undef').value === undefined")),
+                () ->
+                        assertEquals(
+                                true,
+                                engine.eval(
+                                        "Object.getOwnPropertyDescriptor(this, 'undef').value === undefined")));
+    }
+
+    @Test
+    public void bindingDeletionRespectsDescriptor() throws ScriptException {
+        engine.put("foo", null);
+        assertEquals(
+                true, engine.eval("delete this.foo && !Reflect.ownKeys(this).includes('foo')"));
+        assertEquals(true, engine.eval("delete this['']"));
+        assertEquals(false, engine.eval("var bar = 3; delete this.bar"));
+        assertEquals(3L, engine.eval("Object.getOwnPropertyDescriptor(this, 'bar').value"));
+    }
+
+    @Test
+    public void bindingAndSlotKeys() throws ScriptException {
+        Bindings globalBindings = new SimpleBindings();
+        globalBindings.put("inherited", 23);
+        engine.setBindings(globalBindings, ScriptContext.GLOBAL_SCOPE);
+        engine.put("foo", null);
+        assertEquals(
+                true, engine.eval("Reflect.getOwnPropertyDescriptor(this, 'foo').value === null"));
+        assertEquals(true, engine.eval("Object.getOwnPropertyDescriptor(this, '') === undefined"));
+        assertEquals(
+                true,
+                engine.eval(
+                        "!Reflect.ownKeys(this).includes('inherited') && Object.getOwnPropertyDescriptor(this, 'inherited') === undefined"));
+        assertEquals(
+                "bar,foo",
+                engine.eval("var bar = 3; Object.getOwnPropertyNames(this).sort().join(',')"));
+        assertEquals(
+                "bar",
+                engine.eval(
+                        "Object.defineProperty(this, 'foo', {enumerable: false}); Object.keys(this).join(',')"));
+        assertEquals(
+                "Symbol(key),bar,foo",
+                engine.eval(
+                        "this[Symbol.for('key')] = 4; Reflect.ownKeys(this).map(String).sort().join(',')"));
+        engine.put("2", 99);
+        assertEquals(
+                "2,bar,foo",
+                engine.eval("this[2] = 7; Object.getOwnPropertyNames(this).sort().join(',')"));
+        assertEquals(
+                7L, engine.eval("this[2] = 7; Object.getOwnPropertyDescriptor(this, '2').value"));
     }
 
     @Test
